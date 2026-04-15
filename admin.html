@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>云上优选 - 资料定制后台</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        body { padding: 20px; font-family: "PingFang SC", sans-serif; background: #f4f7f6; color: #333; display: none; }
+        .panel { background: white; padding: 25px; border-radius: 12px; max-width: 600px; margin: 0 auto 25px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        h3 { border-left: 5px solid #b08d57; padding-left: 12px; margin-top: 0; color: #444; }
+        .grid-input { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        label { display: block; margin: 15px 0 5px; font-weight: bold; font-size: 13px; color: #b08d57; }
+        input, button { width: 100%; padding: 12px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; }
+        button { background: #b08d57; color: white; border: none; font-weight: bold; cursor: pointer; }
+        #status { text-align: center; font-size: 13px; color: #b08d57; font-weight: bold; }
+        .list-item { display: flex; justify-content: space-between; padding: 12px; border-bottom: 1px solid #eee; align-items: center; }
+    </style>
+</head>
+<body>
+
+<div class="panel">
+    <h3>1. 联系方式同步</h3>
+    <input type="text" id="contactInput" placeholder="输入微信号">
+    <button onclick="syncContact()">同步到主页底部</button>
+</div>
+
+<div class="panel">
+    <h3>2. 发布成员定制资料</h3>
+    <label>基本信息</label>
+    <input type="text" id="name" placeholder="成员姓名 (必填)">
+    
+    <div class="grid-input">
+        <input type="text" id="attr_height" placeholder="身高 (如: 170cm)">
+        <input type="text" id="attr_age" placeholder="年龄 (如: 22)">
+        <input type="text" id="attr_hobby" placeholder="爱好 (如: 舞蹈)">
+        <input type="text" id="attr_identity" placeholder="身份 (如: 学生/模特)">
+        <input type="text" id="attr_weight" placeholder="体重 (如: 48kg)">
+        <input type="text" id="attr_city" placeholder="城市 (如: 上海)">
+        <input type="text" id="attr_edu" placeholder="学历 (如: 本科)">
+        <input type="text" id="attr_cup" placeholder="罩杯 (如: 34C)">
+    </div>
+
+    <label>文件上传</label>
+    <label style="color:#999;font-weight:normal;">封面图:</label>
+    <input type="file" id="coverFile" accept="image/*">
+    <label style="color:#999;font-weight:normal;">生活照 (多选):</label>
+    <input type="file" id="lifeFiles" accept="image/*" multiple>
+    <label style="color:#999;font-weight:normal;">资料包:</label>
+    <input type="file" id="zipFile" accept=".zip,.rar,.7z">
+    
+    <button id="pubBtn" onclick="handlePublish()">一键发布全部资料</button>
+    <div id="status"></div>
+</div>
+
+<div class="panel">
+    <h3>3. 数据管理</h3>
+    <div id="list">加载中...</div>
+</div>
+
+<script>
+    // 密码逻辑
+    const ADMIN_PASS = '888888';
+    if (sessionStorage.getItem('isLogin') !== 'true') {
+        const pass = prompt('请输入后台管理密码：');
+        if (pass === ADMIN_PASS) { sessionStorage.setItem('isLogin', 'true'); document.body.style.display = 'block'; }
+        else { alert('密码错误'); window.location.href = 'index.html'; }
+    } else { document.body.style.display = 'block'; }
+
+    const sb = supabase.createClient('https://ajkuikrimwskveuvrsoq.supabase.co', 'sb_publishable_zv7Hbw-MLtVWyHNghpjY1Q_qhOLP5A5');
+
+    async function compressImg(file) {
+        return new Promise((res) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = (e) => {
+                const img = new Image();
+                img.src = e.target.result;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    let w = img.width, h = img.height;
+                    if (w > 1200) { h = (1200 / w) * h; w = 1200; }
+                    canvas.width = w; canvas.height = h;
+                    ctx.drawImage(img, 0, 0, w, h);
+                    canvas.toBlob((blob) => res(blob), 'image/jpeg', 0.8);
+                };
+            };
+        });
+    }
+
+    async function handlePublish() {
+        const btn = document.getElementById('pubBtn');
+        const status = document.getElementById('status');
+        const name = document.getElementById('name').value;
+        const cover = document.getElementById('coverFile').files[0];
+        const lifes = document.getElementById('lifeFiles').files;
+        const zip = document.getElementById('zipFile').files[0];
+
+        if(!name || !cover) return alert('姓名和封面必须填');
+        btn.disabled = true;
+
+        try {
+            const up = async (file, type) => {
+                status.innerText = `处理${type}...`;
+                let final = file;
+                if(file.type.includes('image')) final = await compressImg(file);
+                const ext = file.name.split('.').pop() || 'jpg';
+                const fname = `${type}_${Date.now()}_${Math.random().toString(36).slice(-4)}.${ext}`;
+                await sb.storage.from('photos').upload(fname, final);
+                return sb.storage.from('photos').getPublicUrl(fname).data.publicUrl;
+            };
+
+            const cUrl = await up(cover, 'cover');
+            let lifeUrls = [];
+            for(let i=0; i<lifes.length; i++) {
+                const url = await up(lifes[i], `life${i}`);
+                lifeUrls.push(url);
+            }
+            const zUrl = zip ? await up(zip, 'zip') : "";
+
+            // 拼装所有属性存入 tags 字段
+            const allTags = `身高:${document.getElementById('attr_height').value}|年龄:${document.getElementById('attr_age').value}|爱好:${document.getElementById('attr_hobby').value}|身份:${document.getElementById('attr_identity').value}|体重:${document.getElementById('attr_weight').value}|城市:${document.getElementById('attr_city').value}|学历:${document.getElementById('attr_edu').value}|罩杯:${document.getElementById('attr_cup').value}`;
+
+            await sb.from('members').insert([{
+                name: name,
+                tags: allTags,
+                image_url: cUrl,
+                life_image: lifeUrls.join(','),
+                zip_url: zUrl
+            }]);
+
+            alert('资料发布成功！');
+            location.reload();
+        } catch (e) { alert(e.message); } finally { btn.disabled = false; }
+    }
+
+    function syncContact() { localStorage.setItem('user_contact', document.getElementById('contactInput').value); alert('同步成功'); }
+    async function load() {
+        const { data } = await sb.from('members').select('*').order('created_at', {ascending: false});
+        document.getElementById('list').innerHTML = data.map(i => `<div class="list-item"><span>${i.name}</span><button style="width:auto;background:red;padding:5px 10px;" onclick="del('${i.id}')">删除</button></div>`).join('');
+    }
+    async function del(id) { if(confirm('删除？')) { await sb.from('members').delete().eq('id', id); load(); } }
+    window.onload = () => { load(); document.getElementById('contactInput').value = localStorage.getItem('user_contact') || ''; };
+</script>
+</body>
+</html>
